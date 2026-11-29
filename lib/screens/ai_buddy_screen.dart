@@ -135,14 +135,13 @@ class _AIBuddyScreenState extends State<AIBuddyScreen> {
           .where((m) => m.text.isNotEmpty)
           .take(_messages.length - 1)
           .toList();
-      final recentHistory = (history.length > 6
-              ? history.sublist(history.length - 6)
-              : history)
-          .map((m) => {
-                'role': m.isUser ? 'user' : 'assistant',
-                'content': m.text,
-              })
-          .toList();
+      final recentHistory =
+          (history.length > 6 ? history.sublist(history.length - 6) : history)
+              .map((m) => {
+                    'role': m.isUser ? 'user' : 'assistant',
+                    'content': m.text,
+                  })
+              .toList();
 
       final result = await MongoDBService().ragChat(
         message,
@@ -152,16 +151,14 @@ class _AIBuddyScreenState extends State<AIBuddyScreen> {
 
       final answer =
           result['answer'] as String? ?? 'I could not generate a response.';
-      final sources = (result['sources'] as List<dynamic>? ?? [])
-          .map((s) {
-            final m = s as Map<String, dynamic>;
-            return _SourceRef(
-              entryId: m['entry_id'] as String? ?? '',
-              entryDate: m['entry_date'] as String? ?? '',
-              overallEmotion: m['overall_emotion'] as String? ?? 'neutral',
-            );
-          })
-          .toList();
+      final sources = (result['sources'] as List<dynamic>? ?? []).map((s) {
+        final m = s as Map<String, dynamic>;
+        return _SourceRef(
+          entryId: m['entry_id'] as String? ?? '',
+          entryDate: m['entry_date'] as String? ?? '',
+          overallEmotion: m['overall_emotion'] as String? ?? 'neutral',
+        );
+      }).toList();
 
       setState(() {
         _isTyping = false;
@@ -256,8 +253,8 @@ class _AIBuddyScreenState extends State<AIBuddyScreen> {
                         ),
                         Text(
                           dateStr,
-                          style: TextStyle(
-                              color: pal.textSecondary, fontSize: 12),
+                          style:
+                              TextStyle(color: pal.textSecondary, fontSize: 12),
                         ),
                       ],
                     ),
@@ -522,8 +519,11 @@ class _AIBuddyScreenState extends State<AIBuddyScreen> {
                           spacing: 6,
                           runSpacing: 4,
                           children: msg.sources!.map((src) {
-                            final emotion = src.overallEmotion.isNotEmpty ? src.overallEmotion : 'neutral';
-                            final emotionColor = AppColors.getEmotionColor(emotion);
+                            final emotion = src.overallEmotion.isNotEmpty
+                                ? src.overallEmotion
+                                : 'neutral';
+                            final emotionColor =
+                                AppColors.getEmotionColor(emotion);
                             return GestureDetector(
                               onTap: () => _showSourceDetail(src),
                               child: Container(
@@ -552,7 +552,9 @@ class _AIBuddyScreenState extends State<AIBuddyScreen> {
                                     ),
                                     const SizedBox(width: 3),
                                     Icon(Icons.touch_app_rounded,
-                                        size: 11, color: emotionColor.withValues(alpha: 0.7)),
+                                        size: 11,
+                                        color: emotionColor.withValues(
+                                            alpha: 0.7)),
                                   ],
                                 ),
                               ),

@@ -33,12 +33,14 @@ class MongoDBService {
   Future<String?> _getToken() async {
     final user = firebase_auth.FirebaseAuth.instance.currentUser;
     if (user == null) {
-      debugPrint('[API] Firebase user is not signed in; request will be unauthenticated');
+      debugPrint(
+          '[API] Firebase user is not signed in; request will be unauthenticated');
       return null;
     }
     try {
       final token = await user.getIdToken();
-      debugPrint('[API] Firebase ID token retrieved: ${token != null ? 'yes' : 'no'}');
+      debugPrint(
+          '[API] Firebase ID token retrieved: ${token != null ? 'yes' : 'no'}');
       return token;
     } catch (e) {
       debugPrint('[API] Firebase ID token retrieval failed: $e');
