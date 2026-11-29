@@ -13,26 +13,17 @@ import '../models/db_models.dart' as api;
 class MongoDBService {
   static const String _productionUrl =
       'https://my-emotional-buddy-api.onrender.com';
-  static const String _localUrl = 'http://localhost:8000';
-  static const String _androidEmulatorUrl = 'http://10.0.2.2:8000';
 
-  /// API host used by diary, RAG chat, and memory search.
+  /// API host used by all Flutter backend requests.
   ///
-  /// Override at build/run time:
-  /// `flutter run --dart-define=API_BASE_URL=https://my-emotional-buddy-api.onrender.com`
-  ///
-  /// Defaults:
-  /// - release builds → Render HTTPS URL
-  /// - Android emulator debug → `http://10.0.2.2:8000`
-  /// - Chrome / iOS / desktop debug → `http://localhost:8000`
+  /// The Render URL is the default so debug builds on Android, iOS, web and
+  /// desktop do not accidentally target localhost or the Android emulator.
+  /// A local URL can still be selected explicitly with:
+  /// `flutter run --dart-define=API_BASE_URL=http://localhost:8000`
   static String get _baseUrl {
     const fromDefine = String.fromEnvironment('API_BASE_URL');
     if (fromDefine.isNotEmpty) return fromDefine;
-    if (kReleaseMode) return _productionUrl;
-    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
-      return _androidEmulatorUrl;
-    }
-    return _localUrl;
+    return _productionUrl;
   }
 
   static final MongoDBService _instance = MongoDBService._internal();
@@ -41,8 +32,18 @@ class MongoDBService {
 
   Future<String?> _getToken() async {
     final user = firebase_auth.FirebaseAuth.instance.currentUser;
-    if (user == null) return null;
-    return await user.getIdToken();
+    if (user == null) {
+      debugPrint('[API] Firebase user is not signed in; request will be unauthenticated');
+      return null;
+    }
+    try {
+      final token = await user.getIdToken();
+      debugPrint('[API] Firebase ID token retrieved: ${token != null ? 'yes' : 'no'}');
+      return token;
+    } catch (e) {
+      debugPrint('[API] Firebase ID token retrieval failed: $e');
+      rethrow;
+    }
   }
 
   Map<String, String> _headers(String? token) {
@@ -56,22 +57,72 @@ class MongoDBService {
     return headers;
   }
 
+  void _logResponse(Uri uri, String method, http.Response response) {
+    final safeBody = response.body.length > 500
+        ? '${response.body.substring(0, 500)}...'
+        : response.body;
+    debugPrint('[API] $method $uri');
+    debugPrint('[API] status=${response.statusCode} body=$safeBody');
+  }
+
+  Future<http.Response> _execute(
+    String method,
+    Uri uri, {
+    Map<String, String>? headers,
+    Object? body,
+  }) async {
+    debugPrint('[API] executing $method $uri');
+    try {
+      late final http.Response response;
+      if (method == 'POST') {
+        response = await http
+            .post(uri, headers: headers, body: body)
+            .timeout(const Duration(seconds: 60));
+      } else if (method == 'DELETE') {
+        response = await http
+            .delete(uri, headers: headers)
+            .timeout(const Duration(seconds: 30));
+      } else {
+        response = await http
+            .get(uri, headers: headers)
+            .timeout(const Duration(seconds: 30));
+      }
+      _logResponse(uri, method, response);
+      return response;
+    } catch (e) {
+      debugPrint('[API] $method $uri failed before/without HTTP response: $e');
+      rethrow;
+    }
+  }
+
+  String _statusError(http.Response response, String fallback) {
+    if (response.statusCode == 401) {
+      return 'Authentication rejected (401). Please sign out and sign in again.';
+    }
+    try {
+      final parsed = jsonDecode(response.body);
+      if (parsed is Map && parsed['detail'] is String) {
+        return parsed['detail'] as String;
+      }
+    } catch (_) {}
+    return '$fallback (${response.statusCode})';
+  }
+
   Future<http.Response> _get(String path) async {
     final token = await _getToken();
-    return http
-        .get(Uri.parse('$_baseUrl$path'), headers: _headers(token))
-        .timeout(const Duration(seconds: 30));
+    final uri = Uri.parse('$_baseUrl$path');
+    return _execute('GET', uri, headers: _headers(token));
   }
 
   Future<http.Response> _post(String path, Map<String, dynamic> body) async {
     final token = await _getToken();
-    return http
-        .post(
-          Uri.parse('$_baseUrl$path'),
-          headers: _headers(token),
-          body: jsonEncode(body),
-        )
-        .timeout(const Duration(seconds: 30));
+    final uri = Uri.parse('$_baseUrl$path');
+    return _execute(
+      'POST',
+      uri,
+      headers: _headers(token),
+      body: jsonEncode(body),
+    );
   }
 
   // ===================== USER =====================
@@ -262,12 +313,12 @@ class MongoDBService {
   /// DELETE /entries/{entry_id} — deletes a diary entry and its vector search chunks.
   Future<bool> deleteDiaryEntry(String entryId) async {
     final token = await _getToken();
-    final response = await http
-        .delete(
-          Uri.parse('$_baseUrl/entries/$entryId'),
-          headers: _headers(token),
-        )
-        .timeout(const Duration(seconds: 30));
+    final uri = Uri.parse('$_baseUrl/entries/$entryId');
+    final response = await _execute(
+      'DELETE',
+      uri,
+      headers: _headers(token),
+    );
     return response.statusCode == 200 || response.statusCode == 204;
   }
 
@@ -286,27 +337,19 @@ class MongoDBService {
       body['history'] = history;
     }
 
-    final response = await http
-        .post(
-          Uri.parse('$_baseUrl/api/rag/chat'),
-          headers: _headers(token),
-          body: jsonEncode(body),
-        )
-        .timeout(const Duration(seconds: 60));
+    final uri = Uri.parse('$_baseUrl/api/rag/chat');
+    final response = await _execute(
+      'POST',
+      uri,
+      headers: _headers(token),
+      body: jsonEncode(body),
+    );
 
     if (response.statusCode == 200) {
       return jsonDecode(response.body) as Map<String, dynamic>;
     }
 
-    // Parse error detail from backend
-    String errorMsg;
-    try {
-      final errorBody = jsonDecode(response.body) as Map<String, dynamic>;
-      errorMsg = errorBody['detail'] as String? ?? 'Unknown server error';
-    } catch (_) {
-      errorMsg = 'Server returned ${response.statusCode}';
-    }
-    throw Exception(errorMsg);
+    throw Exception(_statusError(response, 'RAG chat failed'));
   }
 
   /// POST /api/rag/search — searches memories using MongoDB Atlas Vector Search.
@@ -316,20 +359,19 @@ class MongoDBService {
     int topK = 10,
   }) async {
     final token = await _getToken();
-    final response = await http
-        .post(
-          Uri.parse('$_baseUrl/api/rag/search'),
-          headers: _headers(token),
-          body: jsonEncode({'query': query, 'top_k': topK}),
-        )
-        .timeout(const Duration(seconds: 30));
+    final uri = Uri.parse('$_baseUrl/api/rag/search');
+    final response = await _execute(
+      'POST',
+      uri,
+      headers: _headers(token),
+      body: jsonEncode({'query': query, 'top_k': topK}),
+    );
 
     if (response.statusCode == 200) {
       final data = jsonDecode(response.body) as Map<String, dynamic>;
       final results = data['results'] as List<dynamic>? ?? [];
       return results.map((r) => r as Map<String, dynamic>).toList();
     }
-    throw Exception(
-        'Semantic search failed (${response.statusCode}): ${response.body}');
+    throw Exception(_statusError(response, 'Semantic search failed'));
   }
 }

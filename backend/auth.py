@@ -6,8 +6,12 @@ from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 
 from firebase_creds_loader import get_firebase_credentials_path
 
-# Set MOCK_AUTH=true in .env to bypass Firebase verification for development tokens.
-MOCK_AUTH = os.getenv("MOCK_AUTH", "false").lower() == "true"
+# Set MOCK_AUTH=true only for local development. Render is detected via
+# the RENDER environment variable and always uses Firebase verification.
+MOCK_AUTH = (
+    os.getenv("MOCK_AUTH", "false").lower() == "true"
+    and not os.getenv("RENDER")
+)
 
 # Initialize Firebase Admin using credentials from env var (Render) or local file.
 FIREBASE_ENABLED = False
@@ -40,20 +44,28 @@ MOCK_TOKENS = {
 
 
 async def verify_user(credentials: HTTPAuthorizationCredentials = Security(security)):
-    """Verifies Firebase token (or mock token in dev mode) and returns the userID."""
+    """Verifies Firebase token (or explicitly enabled local mock token)."""
     token = credentials.credentials
 
-    if MOCK_AUTH or not FIREBASE_ENABLED:
+    if MOCK_AUTH:
         if token in MOCK_TOKENS:
             return MOCK_TOKENS[token]
         raise HTTPException(status_code=401, detail="Invalid Authentication Token (Mock)")
 
+    if not FIREBASE_ENABLED:
+        if os.getenv("RENDER"):
+            raise HTTPException(
+                status_code=503,
+                detail="Firebase Admin authentication is unavailable on the server",
+            )
+        raise HTTPException(status_code=401, detail="Invalid Authentication Token")
+
     try:
         decoded_token = auth.verify_id_token(token)
-        uid = decoded_token["uid"]  # userID from the ERD
+        uid = decoded_token["uid"]
         return uid
     except Exception as e:
         print(f"[auth] Token verification FAILED: {e}")
         raise HTTPException(
-            status_code=401, detail=f"Invalid Authentication Token: {str(e)}"
+            status_code=401, detail="Invalid Authentication Token"
         )

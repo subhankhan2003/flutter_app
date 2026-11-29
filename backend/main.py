@@ -49,10 +49,13 @@ app = FastAPI(title="My Emotional Buddy API")
 # NOTE: allow_origins=["*"] + allow_credentials=True is rejected by browsers
 # (CORS spec forbids wildcard origin with credentials). Use a regex that
 # matches localhost on any port so the middleware echoes back the exact origin.
+# Allow Flutter clients (including hosted Flutter web) to call the API.
+# Bearer tokens are explicitly supplied in the Authorization header, so the
+# service does not need cookie credentials for browser CORS.
 app.add_middleware(
     CORSMiddleware,
-    allow_origin_regex=r"https?://(localhost|127\.0\.0\.1|\[::1\])(:\d+)?",
-    allow_credentials=True,
+    allow_origins=["*"],
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )

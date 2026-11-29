@@ -178,7 +178,7 @@ class _AIBuddyScreenState extends State<AIBuddyScreen> {
         _isTyping = false;
         _messages.add(_ChatMessage(
           text:
-              'I had trouble connecting right now. Please check your connection and try again.',
+              'I had trouble with the request: ${e.toString().replaceFirst('Exception: ', '')}',
           isUser: false,
           time: _currentTime(),
         ));
