@@ -1,6 +1,10 @@
 # Sensitive configuration
 backend/.env
+backend/.env.local
+backend/.env.production
 backend/firebase_credentials.json
+backend/integration_test_results.json
+backend/test_db_conn.py
 android/app/google-services.json
 ios/Runner/GoogleService-Info.plist
 lib/firebase_options.dart
@@ -56,3 +60,9 @@ Thumbs.db
 
 # Logs
 *.log
+
+# Python venv and cache (must not be pushed)
+backend/venv/
+**/.venv/
+**/__pycache__/
+*.py[cod]

@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:fl_chart/fl_chart.dart';
 import '../theme/app_theme.dart';
-import '../data/mock_data.dart';
 import '../widgets/glass_card.dart';
 import '../services/user_data_service.dart';
+import '../services/mongodb_service.dart';
 
 class TrendsScreen extends StatefulWidget {
   const TrendsScreen({super.key});
@@ -14,6 +14,65 @@ class TrendsScreen extends StatefulWidget {
 
 class _TrendsScreenState extends State<TrendsScreen> {
   int _touchedPieIndex = -1;
+  int _selectedDays = 7;
+  bool _isLoading = true;
+  String? _errorMessage;
+
+  // Analytics data from backend
+  List<Map<String, dynamic>> _emotionDistribution = [];
+  List<Map<String, dynamic>> _dailyMoodTrend = [];
+  Map<String, dynamic> _summary = {};
+  double _growthScore = 0;
+  String _insight = '';
+
+  @override
+  void initState() {
+    super.initState();
+    _fetchAnalytics();
+  }
+
+  Future<void> _fetchAnalytics() async {
+    setState(() {
+      _isLoading = true;
+      _errorMessage = null;
+    });
+    try {
+      final result = await MongoDBService().getAnalytics(days: _selectedDays);
+      if (result != null && mounted) {
+        setState(() {
+          _emotionDistribution =
+              (result['emotionDistribution'] as List<dynamic>? ?? [])
+                  .map((e) => e as Map<String, dynamic>)
+                  .toList();
+          _dailyMoodTrend = (result['dailyMoodTrend'] as List<dynamic>? ?? [])
+              .map((e) => e as Map<String, dynamic>)
+              .toList();
+          _summary = result['summary'] as Map<String, dynamic>? ?? {};
+          _growthScore = (result['growthScore'] as num?)?.toDouble() ?? 0;
+          _insight = result['insight'] as String? ?? '';
+          _isLoading = false;
+        });
+      } else if (mounted) {
+        setState(() {
+          _isLoading = false;
+          _errorMessage = 'Unable to load analytics. Check your connection.';
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _isLoading = false;
+          _errorMessage = 'Error: $e';
+        });
+      }
+    }
+  }
+
+  void _changePeriod(int days) {
+    if (days == _selectedDays) return;
+    setState(() => _selectedDays = days);
+    _fetchAnalytics();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -26,7 +85,6 @@ class _TrendsScreenState extends State<TrendsScreen> {
             stream: UserDataService.instance.streamUserStats(),
             builder: (context, snapshot) {
               final stats = snapshot.data ?? const UserStats();
-
               return CustomScrollView(
                 slivers: [
                   SliverToBoxAdapter(child: _buildHeader()),
@@ -36,11 +94,19 @@ class _TrendsScreenState extends State<TrendsScreen> {
                       delegate: SliverChildListDelegate([
                         _buildStatsGrid(stats),
                         const SizedBox(height: 20),
-                        _buildMoodChart(),
-                        const SizedBox(height: 20),
-                        _buildEmotionDistribution(),
-                        const SizedBox(height: 20),
-                        _buildGrowthIndicator(),
+                        _buildPeriodSelector(),
+                        const SizedBox(height: 16),
+                        if (_isLoading)
+                          _buildLoadingState()
+                        else if (_errorMessage != null)
+                          _buildErrorState()
+                        else ...[
+                          _buildMoodChart(),
+                          const SizedBox(height: 20),
+                          _buildEmotionDistribution(),
+                          const SizedBox(height: 20),
+                          _buildGrowthIndicator(),
+                        ],
                       ]),
                     ),
                   ),
@@ -76,11 +142,16 @@ class _TrendsScreenState extends State<TrendsScreen> {
 
   Widget _buildStatsGrid(UserStats userStats) {
     final pal = context.palette;
+    final positiveCount = _summary['positiveCount'] as int? ?? 0;
+    final negativeCount = _summary['negativeCount'] as int? ?? 0;
+    final totalEntries = _summary['totalEntries'] as int? ?? userStats.entriesCount;
+    final avgMood = (_summary['avgMood'] as num?)?.toDouble() ?? userStats.avgMood;
+
     final stats = [
       {
         'label': 'Avg Mood',
-        'value': userStats.avgMood.toStringAsFixed(1),
-        'sub': 'healthy range',
+        'value': avgMood.toStringAsFixed(1),
+        'sub': 'out of 100',
         'color': pal.primary,
         'icon': Icons.favorite_rounded,
       },
@@ -93,17 +164,17 @@ class _TrendsScreenState extends State<TrendsScreen> {
       },
       {
         'label': 'Entries',
-        'value': '${userStats.entriesCount}',
-        'sub': 'total recorded',
+        'value': '$totalEntries',
+        'sub': 'this period',
         'color': pal.primary,
         'icon': Icons.book_rounded,
       },
       {
-        'label': 'Stability',
-        'value': '${userStats.stability}%',
-        'sub': 'emotional balance',
+        'label': 'Positive',
+        'value': '$positiveCount',
+        'sub': 'vs $negativeCount negative',
         'color': pal.secondary,
-        'icon': Icons.balance_rounded,
+        'icon': Icons.thumb_up_rounded,
       },
     ];
     return GridView.count(
@@ -148,8 +219,120 @@ class _TrendsScreenState extends State<TrendsScreen> {
     );
   }
 
+  Widget _buildPeriodSelector() {
+    final pal = context.palette;
+    final periods = [
+      {'label': '7 Days', 'days': 7},
+      {'label': '14 Days', 'days': 14},
+      {'label': '30 Days', 'days': 30},
+    ];
+    return GlassCard(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+      child: Row(
+        children: periods.map((p) {
+          final isActive = _selectedDays == p['days'];
+          return Expanded(
+            child: GestureDetector(
+              onTap: () => _changePeriod(p['days'] as int),
+              child: Container(
+                padding: const EdgeInsets.symmetric(vertical: 10),
+                margin: const EdgeInsets.symmetric(horizontal: 4),
+                decoration: BoxDecoration(
+                  color: isActive
+                      ? pal.primary.withValues(alpha: 0.16)
+                      : Colors.transparent,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Text(
+                  p['label'] as String,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    color: isActive ? pal.primary : pal.textSecondary,
+                    fontSize: 13,
+                    fontWeight:
+                        isActive ? FontWeight.bold : FontWeight.normal,
+                  ),
+                ),
+              ),
+            ),
+          );
+        }).toList(),
+      ),
+    );
+  }
+
+  Widget _buildLoadingState() {
+    final pal = context.palette;
+    return GlassCard(
+      child: SizedBox(
+        height: 200,
+        child: Center(
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              CircularProgressIndicator(color: pal.primary),
+              const SizedBox(height: 16),
+              Text(
+                'Analyzing your emotions...',
+                style: TextStyle(color: pal.textSecondary, fontSize: 14),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildErrorState() {
+    final pal = context.palette;
+    return GlassCard(
+      child: SizedBox(
+        height: 200,
+        child: Center(
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(Icons.cloud_off_rounded, color: pal.textSecondary, size: 40),
+              const SizedBox(height: 12),
+              Text(
+                _errorMessage!,
+                textAlign: TextAlign.center,
+                style: TextStyle(color: pal.textSecondary, fontSize: 13),
+              ),
+              const SizedBox(height: 12),
+              TextButton.icon(
+                onPressed: _fetchAnalytics,
+                icon: Icon(Icons.refresh_rounded, size: 18, color: pal.primary),
+                label: Text('Retry',
+                    style: TextStyle(color: pal.primary, fontSize: 14)),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildMoodChart() {
     final pal = context.palette;
+
+    if (_dailyMoodTrend.isEmpty) {
+      return GlassCard(
+        child: SizedBox(
+          height: 200,
+          child: Center(
+            child: Text('No mood data for this period yet.',
+                style: TextStyle(color: pal.textSecondary, fontSize: 14)),
+          ),
+        ),
+      );
+    }
+
+    final spots = _dailyMoodTrend.asMap().entries.map((e) {
+      final score = (e.value['score'] as num).toDouble();
+      return FlSpot(e.key.toDouble(), score);
+    }).toList();
+
     return GlassCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -158,7 +341,7 @@ class _TrendsScreenState extends State<TrendsScreen> {
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               Text(
-                'Weekly Mood Graph',
+                'Daily Mood Trend',
                 style: TextStyle(
                     color: pal.textPrimary,
                     fontWeight: FontWeight.bold,
@@ -171,7 +354,7 @@ class _TrendsScreenState extends State<TrendsScreen> {
                   color: pal.primary.withValues(alpha: 0.16),
                   borderRadius: BorderRadius.circular(10),
                 ),
-                child: Text('This Week',
+                child: Text('$_selectedDays Days',
                     style: TextStyle(color: pal.primary, fontSize: 11)),
               ),
             ],
@@ -201,15 +384,21 @@ class _TrendsScreenState extends State<TrendsScreen> {
                     sideTitles: SideTitles(
                       showTitles: true,
                       reservedSize: 28,
+                      interval: 1,
                       getTitlesWidget: (value, meta) {
                         final idx = value.toInt();
-                        if (idx < 0 || idx >= mockMoodTrends.length) {
+                        if (idx < 0 || idx >= _dailyMoodTrend.length) {
+                          return const SizedBox();
+                        }
+                        // Show every label if <=7 entries, else every 2nd
+                        if (_dailyMoodTrend.length > 7 && idx % 2 != 0) {
                           return const SizedBox();
                         }
                         return Padding(
                           padding: const EdgeInsets.only(top: 8),
                           child: Text(
-                            mockMoodTrends[idx].day,
+                            _dailyMoodTrend[idx]['label'] as String? ??
+                                '',
                             style: TextStyle(
                                 color: pal.textSecondary, fontSize: 11),
                           ),
@@ -220,14 +409,12 @@ class _TrendsScreenState extends State<TrendsScreen> {
                 ),
                 borderData: FlBorderData(show: false),
                 minX: 0,
-                maxX: (mockMoodTrends.length - 1).toDouble(),
+                maxX: (_dailyMoodTrend.length - 1).toDouble(),
                 minY: 0,
                 maxY: 100,
                 lineBarsData: [
                   LineChartBarData(
-                    spots: mockMoodTrends.asMap().entries.map((e) {
-                      return FlSpot(e.key.toDouble(), e.value.score);
-                    }).toList(),
+                    spots: spots,
                     isCurved: true,
                     curveSmoothness: 0.35,
                     gradient: pal.primaryGradient,
@@ -265,6 +452,19 @@ class _TrendsScreenState extends State<TrendsScreen> {
 
   Widget _buildEmotionDistribution() {
     final pal = context.palette;
+
+    if (_emotionDistribution.isEmpty) {
+      return GlassCard(
+        child: SizedBox(
+          height: 200,
+          child: Center(
+            child: Text('No emotion data yet.',
+                style: TextStyle(color: pal.textSecondary, fontSize: 14)),
+          ),
+        ),
+      );
+    }
+
     return GlassCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -299,15 +499,19 @@ class _TrendsScreenState extends State<TrendsScreen> {
                         });
                       },
                     ),
-                    sections: mockEmotionDistribution.asMap().entries.map((e) {
+                    sections:
+                        _emotionDistribution.asMap().entries.map((e) {
                       final isTouched = e.key == _touchedPieIndex;
-                      final color =
-                          AppColors.getEmotionColor(e.value.emotion);
+                      final emotion =
+                          e.value['emotion'] as String? ?? 'neutral';
+                      final percentage =
+                          (e.value['percentage'] as num).toDouble();
+                      final color = AppColors.getEmotionColor(emotion);
                       return PieChartSectionData(
-                        value: e.value.percentage,
+                        value: percentage,
                         color: color,
                         radius: isTouched ? 68 : 56,
-                        title: '${e.value.percentage.toInt()}%',
+                        title: '${percentage.toInt()}%',
                         titleStyle: TextStyle(
                           color: pal.onPrimary,
                           fontSize: 11,
@@ -325,8 +529,15 @@ class _TrendsScreenState extends State<TrendsScreen> {
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
-                  children: mockEmotionDistribution.asMap().entries.map((e) {
-                    final color = AppColors.getEmotionColor(e.value.emotion);
+                  children:
+                      _emotionDistribution.asMap().entries.map((e) {
+                    final emotion =
+                        e.value['emotion'] as String? ?? 'neutral';
+                    final percentage =
+                        (e.value['percentage'] as num).toDouble();
+                    final color = AppColors.getEmotionColor(emotion);
+                    final display = emotion[0].toUpperCase() +
+                        emotion.substring(1);
                     return Padding(
                       padding: const EdgeInsets.only(bottom: 12),
                       child: Row(
@@ -342,13 +553,13 @@ class _TrendsScreenState extends State<TrendsScreen> {
                           const SizedBox(width: 10),
                           Expanded(
                             child: Text(
-                              e.value.emotion,
+                              display,
                               style: TextStyle(
                                   color: pal.textPrimary, fontSize: 13),
                             ),
                           ),
                           Text(
-                            '${e.value.percentage.toInt()}%',
+                            '${percentage.toInt()}%',
                             style: TextStyle(
                                 color: color,
                                 fontWeight: FontWeight.bold,
@@ -369,6 +580,7 @@ class _TrendsScreenState extends State<TrendsScreen> {
 
   Widget _buildGrowthIndicator() {
     final pal = context.palette;
+    final growthNormalized = (_growthScore / 100).clamp(0.0, 1.0);
     return Container(
       padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
@@ -397,7 +609,7 @@ class _TrendsScreenState extends State<TrendsScreen> {
               ),
               const Spacer(),
               Text(
-                '92%',
+                '${_growthScore.toInt()}%',
                 style: TextStyle(
                     color: pal.onPrimary,
                     fontWeight: FontWeight.bold,
@@ -409,7 +621,7 @@ class _TrendsScreenState extends State<TrendsScreen> {
           ClipRRect(
             borderRadius: BorderRadius.circular(5),
             child: LinearProgressIndicator(
-              value: 0.92,
+              value: growthNormalized,
               backgroundColor: pal.onPrimary.withValues(alpha: 0.2),
               valueColor: AlwaysStoppedAnimation(pal.onPrimary),
               minHeight: 8,
@@ -417,7 +629,9 @@ class _TrendsScreenState extends State<TrendsScreen> {
           ),
           const SizedBox(height: 14),
           Text(
-            "You're showing exceptional emotional awareness and resilience. Keep up the incredible work!",
+            _insight.isNotEmpty
+                ? _insight
+                : "Keep journaling to build deeper emotional awareness.",
             style: TextStyle(
                 color: pal.onPrimary.withValues(alpha: 0.92),
                 fontSize: 14,

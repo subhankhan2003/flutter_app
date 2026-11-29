@@ -1,0 +1,32 @@
+# Virtual environment
+venv/
+.venv/
+env/
+ENV/
+
+# Python cache
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.pytest_cache/
+.mypy_cache/
+
+# Environment variables
+.env
+.env.local
+.env.production
+
+# Firebase credentials (NEVER push this to public GitHub)
+firebase_credentials.json
+
+# Local test outputs
+integration_test_results.json
+test_db_conn.py
+
+# Editor / OS
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db

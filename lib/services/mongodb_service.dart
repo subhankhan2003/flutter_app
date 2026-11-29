@@ -11,11 +11,29 @@ import '../models/db_models.dart' as api;
 /// This implementation aligns with the project ERD:
 ///   USER, DIARY_ENTRY, EMOTIONAL_PROFILE, TREND_DATA, MEMORY_QUERY, CAREGIVER
 class MongoDBService {
-  // Chrome (web): http://localhost:8000
-  // Android emulator: http://10.0.2.2:8000
-  // iOS simulator: http://localhost:8000
-  // Physical device: use the computer's LAN IP (e.g., http://192.168.1.5:8000).
-  static const String _baseUrl = 'http://localhost:8000';
+  static const String _productionUrl =
+      'https://my-emotional-buddy-api.onrender.com';
+  static const String _localUrl = 'http://localhost:8000';
+  static const String _androidEmulatorUrl = 'http://10.0.2.2:8000';
+
+  /// API host used by diary, RAG chat, and memory search.
+  ///
+  /// Override at build/run time:
+  /// `flutter run --dart-define=API_BASE_URL=https://my-emotional-buddy-api.onrender.com`
+  ///
+  /// Defaults:
+  /// - release builds → Render HTTPS URL
+  /// - Android emulator debug → `http://10.0.2.2:8000`
+  /// - Chrome / iOS / desktop debug → `http://localhost:8000`
+  static String get _baseUrl {
+    const fromDefine = String.fromEnvironment('API_BASE_URL');
+    if (fromDefine.isNotEmpty) return fromDefine;
+    if (kReleaseMode) return _productionUrl;
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+      return _androidEmulatorUrl;
+    }
+    return _localUrl;
+  }
 
   static final MongoDBService _instance = MongoDBService._internal();
   factory MongoDBService() => _instance;
@@ -193,6 +211,17 @@ class MongoDBService {
     return response.statusCode == 200 || response.statusCode == 201;
   }
 
+  /// GET /analytics?days=7 — fetches Python-computed emotional analytics
+  /// (emotion distribution, daily mood trend, summary, growth score).
+  Future<Map<String, dynamic>?> getAnalytics({int days = 7}) async {
+    final response = await _get('/analytics?days=$days');
+    if (response.statusCode == 200) {
+      return jsonDecode(response.body) as Map<String, dynamic>;
+    }
+    debugPrint('getAnalytics failed (${response.statusCode}): ${response.body}');
+    return null;
+  }
+
   // ===================== MEMORY QUERIES =====================
 
   /// POST /memory-queries — logs a natural language memory query.
@@ -227,5 +256,79 @@ class MongoDBService {
           jsonDecode(response.body) as Map<String, dynamic>);
     }
     return null;
+  }
+
+  /// DELETE /entries/{entry_id} — deletes a diary entry and its vector search chunks.
+  Future<bool> deleteDiaryEntry(String entryId) async {
+    final token = await _getToken();
+    final response = await http
+        .delete(
+          Uri.parse('$_baseUrl/entries/$entryId'),
+          headers: _headers(token),
+        )
+        .timeout(const Duration(seconds: 30));
+    return response.statusCode == 200 || response.statusCode == 204;
+  }
+
+  // ===================== RAG CHAT & SEARCH =====================
+
+  /// POST /api/rag/chat — sends a message to the RAG system.
+  /// Optionally passes recent conversation history for multi-turn context.
+  /// Returns the AI answer, source references, and retrieval count.
+  Future<Map<String, dynamic>> ragChat(
+    String message, {
+    List<Map<String, String>>? history,
+  }) async {
+    final token = await _getToken();
+    final body = <String, dynamic>{'message': message};
+    if (history != null && history.isNotEmpty) {
+      body['history'] = history;
+    }
+
+    final response = await http
+        .post(
+          Uri.parse('$_baseUrl/api/rag/chat'),
+          headers: _headers(token),
+          body: jsonEncode(body),
+        )
+        .timeout(const Duration(seconds: 60));
+
+    if (response.statusCode == 200) {
+      return jsonDecode(response.body) as Map<String, dynamic>;
+    }
+
+    // Parse error detail from backend
+    String errorMsg;
+    try {
+      final errorBody = jsonDecode(response.body) as Map<String, dynamic>;
+      errorMsg = errorBody['detail'] as String? ?? 'Unknown server error';
+    } catch (_) {
+      errorMsg = 'Server returned ${response.statusCode}';
+    }
+    throw Exception(errorMsg);
+  }
+
+  /// POST /api/rag/search — searches memories using MongoDB Atlas Vector Search.
+  /// Returns ranked memory items with semantic similarity scores and metadata.
+  Future<List<Map<String, dynamic>>> semanticSearch(
+    String query, {
+    int topK = 10,
+  }) async {
+    final token = await _getToken();
+    final response = await http
+        .post(
+          Uri.parse('$_baseUrl/api/rag/search'),
+          headers: _headers(token),
+          body: jsonEncode({'query': query, 'top_k': topK}),
+        )
+        .timeout(const Duration(seconds: 30));
+
+    if (response.statusCode == 200) {
+      final data = jsonDecode(response.body) as Map<String, dynamic>;
+      final results = data['results'] as List<dynamic>? ?? [];
+      return results.map((r) => r as Map<String, dynamic>).toList();
+    }
+    throw Exception(
+        'Semantic search failed (${response.statusCode}): ${response.body}');
   }
 }

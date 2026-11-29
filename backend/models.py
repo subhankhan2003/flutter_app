@@ -89,3 +89,86 @@ class CaregiverSchema(BaseModel):
     notificationsEnabled: bool = False
 
     model_config = ConfigDict(populate_by_name=True)
+
+
+class DiaryChunkSchema(BaseModel):
+    """Retrieval-oriented chunk of a diary entry, with embedding vector."""
+    chunk_id: str
+    user_id: str  # Firebase UID (always set from auth token)
+    entry_id: str  # Original diary entry's entryID
+    text: str
+    embedding: Optional[List[float]] = None
+    entry_date: Optional[datetime] = None
+    entry_type: Optional[str] = "text"
+    overall_emotion: Optional[str] = "neutral"
+    tags: Optional[List[str]] = []
+    embedding_model: Optional[str] = None
+    indexed: bool = False
+    embedding_error: Optional[str] = None
+    created_at: datetime = Field(default_factory=datetime.utcnow)
+
+    model_config = ConfigDict(populate_by_name=True)
+
+
+class RAGChatMessage(BaseModel):
+    """Represents a message in the chat conversation history."""
+    role: str  # "user" or "assistant"
+    content: str
+
+    model_config = ConfigDict(populate_by_name=True)
+
+
+class RAGChatRequest(BaseModel):
+    """Request body for the RAG chat endpoint."""
+    message: str
+    history: Optional[List[RAGChatMessage]] = []
+
+    model_config = ConfigDict(populate_by_name=True)
+
+
+class RAGSourceRef(BaseModel):
+    """Source reference returned to the client."""
+    entry_id: str
+    entry_date: str
+    overall_emotion: Optional[str] = "neutral"
+
+    model_config = ConfigDict(populate_by_name=True)
+
+
+class RAGChatResponse(BaseModel):
+    """Response from the RAG chat endpoint."""
+    answer: str
+    sources: List[RAGSourceRef] = []
+    retrieval_count: int = 0
+
+    model_config = ConfigDict(populate_by_name=True)
+
+
+class RAGSearchRequest(BaseModel):
+    """Request body for semantic memory search."""
+    query: str
+    top_k: Optional[int] = 5
+
+    model_config = ConfigDict(populate_by_name=True)
+
+
+class RAGSearchItem(BaseModel):
+    """Single result from semantic memory search."""
+    entry_id: str
+    text: str
+    entry_date: Optional[str] = None
+    overall_emotion: Optional[str] = "neutral"
+    entry_type: Optional[str] = "text"
+    tags: Optional[List[str]] = []
+    score: Optional[float] = 0.0
+
+    model_config = ConfigDict(populate_by_name=True)
+
+
+class RAGSearchResponse(BaseModel):
+    """Response containing semantically retrieved memory entries."""
+    query: str
+    results: List[RAGSearchItem] = []
+    count: int = 0
+
+    model_config = ConfigDict(populate_by_name=True)

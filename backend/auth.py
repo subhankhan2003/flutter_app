@@ -4,19 +4,30 @@ from firebase_admin import credentials, auth
 from fastapi import HTTPException, Security
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 
+from firebase_creds_loader import get_firebase_credentials_path
+
 # Set MOCK_AUTH=true in .env to bypass Firebase verification for development tokens.
 MOCK_AUTH = os.getenv("MOCK_AUTH", "false").lower() == "true"
 
-# Initialize Firebase Admin using default app if credentials file exists, else placeholder.
+# Initialize Firebase Admin using credentials from env var (Render) or local file.
+FIREBASE_ENABLED = False
+creds_path = get_firebase_credentials_path()
+
 try:
-    cred = credentials.Certificate("firebase_credentials.json")
-    firebase_admin.initialize_app(cred)
-    FIREBASE_ENABLED = True
-    print("[auth] Firebase Admin SDK initialized successfully.")
+    if creds_path:
+        cred = credentials.Certificate(creds_path)
+        firebase_admin.initialize_app(cred)
+        FIREBASE_ENABLED = True
+        print("[auth] Firebase Admin SDK initialized successfully.")
+    else:
+        print(
+            "[auth] WARNING: No Firebase credentials found. "
+            "Firebase auth is mocked for development."
+        )
 except Exception as e:
     print(
-        f"[auth] WARNING: firebase_credentials.json not found or invalid ({e}). "
-        "Firebase auth is mocked for development."
+        f"[auth] WARNING: Failed to initialize Firebase Admin SDK ({e}). "
+        "Firebase auth is mocked."
     )
     FIREBASE_ENABLED = False
 

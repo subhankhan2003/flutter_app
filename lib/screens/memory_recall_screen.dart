@@ -3,6 +3,7 @@ import '../theme/app_theme.dart';
 import '../data/mock_data.dart';
 import '../widgets/glass_card.dart';
 import '../services/user_data_service.dart';
+import '../services/mongodb_service.dart';
 import 'insight_screen.dart';
 
 class MemoryRecallScreen extends StatefulWidget {
@@ -16,6 +17,7 @@ class _MemoryRecallScreenState extends State<MemoryRecallScreen> {
   final TextEditingController _searchController = TextEditingController();
   bool _isSearching = false;
   bool _hasResults = false;
+  bool _isSemanticSearch = false;
   List<DiaryEntry> _results = [];
 
   final List<String> _suggestedQueries = [
@@ -32,37 +34,95 @@ class _MemoryRecallScreenState extends State<MemoryRecallScreen> {
   }
 
   void _performSearch(String query) async {
-    if (query.trim().isEmpty) return;
+    final cleanQuery = query.trim();
+    if (cleanQuery.isEmpty) return;
     setState(() {
       _isSearching = true;
       _hasResults = false;
+      _isSemanticSearch = false;
     });
 
-    final q = query.toLowerCase().trim();
     try {
+      // 1. Perform semantic retrieval via MongoDB Atlas Vector Search
+      final searchResults =
+          await MongoDBService().semanticSearch(cleanQuery, topK: 10);
+
       final userEntries =
-          await UserDataService.instance.streamUserEntries(limit: 50).first;
-      final matches = userEntries.where((e) {
-        return e.text.toLowerCase().contains(q) ||
-            e.emotion.toLowerCase().contains(q) ||
-            e.tags.any((t) => t.toLowerCase().contains(q));
-      }).toList();
+          await UserDataService.instance.streamUserEntries(limit: 100).first;
+      final entryMap = {for (var e in userEntries) e.id: e};
+
+      final List<DiaryEntry> matchedEntries = [];
+      for (final item in searchResults) {
+        final eid = item['entry_id'] as String?;
+        if (eid != null && entryMap.containsKey(eid)) {
+          matchedEntries.add(entryMap[eid]!);
+        } else if (eid != null) {
+          final dateStr = item['entry_date'] as String? ?? 'Recent';
+          final emotionStr =
+              (item['overall_emotion'] as String? ?? 'neutral').toLowerCase();
+          final textStr = item['text'] as String? ?? '';
+          matchedEntries.add(DiaryEntry(
+            id: eid,
+            date: dateStr,
+            time: 'Memory',
+            emotion: emotionStr,
+            confidence:
+                ((item['score'] as num? ?? 0.8) * 100).round().clamp(50, 100),
+            text: textStr,
+            aiInsight: 'Retrieved via AI semantic memory search.',
+            tags: (item['tags'] as List<dynamic>?)
+                    ?.map((t) => t.toString())
+                    .toList() ??
+                ['memory', emotionStr],
+            type: item['entry_type'] as String? ?? 'text',
+          ));
+        }
+      }
 
       if (mounted) {
         setState(() {
           _isSearching = false;
           _hasResults = true;
-          _results =
-              matches.isNotEmpty ? matches : mockEntries.take(4).toList();
+          _isSemanticSearch = matchedEntries.isNotEmpty;
+          _results = matchedEntries.isNotEmpty
+              ? matchedEntries
+              : userEntries.where((e) {
+                  final qLower = cleanQuery.toLowerCase();
+                  return e.text.toLowerCase().contains(qLower) ||
+                      e.emotion.toLowerCase().contains(qLower) ||
+                      e.tags.any((t) => t.toLowerCase().contains(qLower));
+                }).toList();
         });
       }
     } catch (_) {
-      if (mounted) {
-        setState(() {
-          _isSearching = false;
-          _hasResults = true;
-          _results = mockEntries.take(4).toList();
-        });
+      // Graceful fallback to local substring search
+      try {
+        final userEntries =
+            await UserDataService.instance.streamUserEntries(limit: 50).first;
+        final qLower = cleanQuery.toLowerCase();
+        final matches = userEntries.where((e) {
+          return e.text.toLowerCase().contains(qLower) ||
+              e.emotion.toLowerCase().contains(qLower) ||
+              e.tags.any((t) => t.toLowerCase().contains(qLower));
+        }).toList();
+
+        if (mounted) {
+          setState(() {
+            _isSearching = false;
+            _hasResults = true;
+            _isSemanticSearch = false;
+            _results = matches;
+          });
+        }
+      } catch (_) {
+        if (mounted) {
+          setState(() {
+            _isSearching = false;
+            _hasResults = true;
+            _isSemanticSearch = false;
+            _results = [];
+          });
+        }
       }
     }
   }
@@ -337,12 +397,38 @@ class _MemoryRecallScreenState extends State<MemoryRecallScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
-                        'Found ${_results.length} matching memories',
-                        style: TextStyle(
-                            color: pal.textPrimary,
-                            fontWeight: FontWeight.bold,
-                            fontSize: 14),
+                      Row(
+                        children: [
+                          Text(
+                            'Found ${_results.length} matching memories',
+                            style: TextStyle(
+                                color: pal.textPrimary,
+                                fontWeight: FontWeight.bold,
+                                fontSize: 14),
+                          ),
+                          if (_isSemanticSearch) ...[
+                            const SizedBox(width: 8),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 6, vertical: 2),
+                              decoration: BoxDecoration(
+                                color: pal.primary.withValues(alpha: 0.15),
+                                borderRadius: BorderRadius.circular(6),
+                                border: Border.all(
+                                  color: pal.primary.withValues(alpha: 0.3),
+                                ),
+                              ),
+                              child: Text(
+                                'AI Semantic Match',
+                                style: TextStyle(
+                                  color: pal.primary,
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
                       ),
                       Text(
                         '"${_searchController.text}"',

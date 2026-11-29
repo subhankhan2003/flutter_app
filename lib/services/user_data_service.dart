@@ -162,6 +162,7 @@ class UserDataService {
   }
 
   String? get currentUid => _auth.currentUser?.uid;
+  List<DiaryEntry> get entries => List.unmodifiable(_entries);
 
   static String extractFirstName(String? rawName) {
     if (rawName == null) return '';

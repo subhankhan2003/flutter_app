@@ -5,3 +5,4 @@ pydantic
 pydantic-settings
 firebase-admin
 python-dotenv
+google-genai
