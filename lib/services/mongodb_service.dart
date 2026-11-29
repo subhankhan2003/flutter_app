@@ -218,7 +218,8 @@ class MongoDBService {
     if (response.statusCode == 200) {
       return jsonDecode(response.body) as Map<String, dynamic>;
     }
-    debugPrint('getAnalytics failed (${response.statusCode}): ${response.body}');
+    debugPrint(
+        'getAnalytics failed (${response.statusCode}): ${response.body}');
     return null;
   }
 
